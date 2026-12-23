@@ -30,6 +30,10 @@ class Backend {
   int applyLayer(const std::filesystem::path& root,
                  const util::IdMapPlan& idmap,
                  const archiveio::Input& input, bool force) const;
+  int merge(const std::filesystem::path& root,
+            const util::IdMapPlan& idmap, const archiveio::Input& input,
+            bool force, const std::string& rootPrefix,
+            const std::vector<std::string>& protectedPaths) const;
   bool stageOci(const archiveio::Input& input,
                 const std::filesystem::path& destination,
                 std::string& error) const;

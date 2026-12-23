@@ -115,6 +115,7 @@ UTIL_SOURCES := \
 	$(SRC_DIR)/filesystem_caps.cpp \
 	$(SRC_DIR)/util/archive_fd.cpp \
 	$(SRC_DIR)/util/archive_engine.cpp \
+	$(SRC_DIR)/util/archive_merge.cpp \
 	$(SRC_DIR)/util/archive_inspector.cpp \
 	$(SRC_DIR)/util/archive_progress.cpp \
 	$(SRC_DIR)/util/filesystem_probe.cpp \

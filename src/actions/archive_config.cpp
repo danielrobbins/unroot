@@ -71,6 +71,10 @@ int PackConfig::handle(const ToBeParsedArgs& args) {
 void UnpackConfig::configure_parser() {
   ActionConfig::configure_parser();
   parser_
+      .allow_trailing_args()
+      .add_flag_meta(
+          {"--merge"}, "Merge into a managed root, replacing overlapping files",
+          [this]() { merge = true; })
       .add_flag_meta(
           {"--discard-dev"}, "Discard the archive's original /dev contents",
           [this]() { discardDev = true; })
@@ -111,17 +115,30 @@ void UnpackConfig::configure_parser() {
           [this](const std::string& value) { platform = value; })
       .add_flag_meta({"--help", "-h"}, "Display help for this action", []() {})
       .add_positional_meta(
-          "ARCHIVE", "Source tar archive",
-          [this](const std::string& value) { archive = value; })
-      .add_positional_meta("ROOT", "New or empty root filesystem directory",
-                           [this](const std::string& value) { root = value; });
+          "ARCHIVE", "Source rootfs archives, applied in order",
+          [](const std::string&) {})
+      .add_positional_meta("ROOT", "Destination root filesystem directory",
+                           [](const std::string&) {});
+}
+
+void UnpackConfig::postParse(const OptionParser::ParseResult& result) {
+  archives = result.positionals;
+  archives.insert(archives.end(), result.trailing_args.begin(), result.trailing_args.end());
+  root = archives.back();
+  archives.pop_back();
 }
 
 void UnpackConfig::validate() const {
-  if (!std::filesystem::is_regular_file(archive))
+  for (const auto& archive : archives)
+    if (!std::filesystem::is_regular_file(archive))
+      throw AppException(
+          util::make_error(util::LibErr::Invalid, 0,
+                           "archive is not a regular file: " + archive),
+          "usage");
+  if (flatten && (merge || archives.size() != 1))
     throw AppException(
         util::make_error(util::LibErr::Invalid, 0,
-                         "archive is not a regular file: " + archive),
+                         "--flatten requires one archive and cannot be combined with --merge"),
         "usage");
   if (std::filesystem::exists(root) && !std::filesystem::is_directory(root))
     throw AppException(
@@ -180,7 +197,7 @@ const bool unpack_registered = []() {
       "Create a mapped root filesystem from a rootfs archive",
       "Initializes durable ownership metadata and restores full filesystem "
       "metadata; rich subordinate-ID ownership is the default.",
-      "ARCHIVE ROOT [OPTIONS]",
+      "ARCHIVE [ARCHIVE ...] ROOT [OPTIONS]",
       []() { return std::make_unique<actions::UnpackConfig>(); });
   return true;
 }();

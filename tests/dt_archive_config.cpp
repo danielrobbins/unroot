@@ -59,12 +59,38 @@ TEST_CASE("unpack defaults new rootfs trees to rich mapping") {
   args.args = {"rootfs.tar", "root"};
   UnpackConfig config;
   config.parse(args);
-  CHECK(config.archive == "rootfs.tar");
+  CHECK(config.archives == std::vector<std::string>{"rootfs.tar"});
   CHECK(config.root == "root");
   CHECK_FALSE(config.native);
+  CHECK_FALSE(config.merge);
   CHECK_FALSE(config.discardDev);
   CHECK(config.idCount == 65535);
   CHECK_FALSE(config.idCountSpecified);
+}
+
+TEST_CASE("unpack accepts ordered archives with the destination last") {
+  ToBeParsedArgs args;
+  args.action_name = "unpack";
+  args.args = {"base.tar", "--merge", "kernel.tar", "runtime.tar", "root"};
+  UnpackConfig config;
+  config.parse(args);
+  CHECK((config.archives == std::vector<std::string>{"base.tar", "kernel.tar", "runtime.tar"}));
+  CHECK(config.root == "root");
+  CHECK(config.merge);
+}
+
+TEST_CASE("OCI flattening cannot use ordinary archive merging") {
+  TempArchive archive;
+  for (const auto& arguments : std::vector<std::vector<std::string>>{
+           {archive.path.string(), "root", "--merge", "--flatten"},
+           {archive.path.string(), archive.path.string(), "root", "--flatten"}}) {
+    ToBeParsedArgs args;
+    args.action_name = "unpack";
+    args.args = arguments;
+    UnpackConfig config;
+    config.parse(args);
+    REQUIRE_THROWS_AS(config.validate(), AppException);
+  }
 }
 
 TEST_CASE("unpack accepts a custom rich ID count") {

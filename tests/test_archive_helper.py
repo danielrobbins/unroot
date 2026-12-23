@@ -16,8 +16,52 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("mode", [0o775, 0o700, 0o555])
+@pytest.mark.parametrize("root_last", [False, True])
+@pytest.mark.parametrize("mask", [0o002, 0o022])
+def test_unpack_restores_precreated_root_metadata(tmp_path, mode, root_last, mask):
+    helper = Path(__file__).parents[1] / "bin" / "unroot-util"
+    root = tmp_path / "root"
+    root.mkdir(mode=0o755)
+    (root / "existing").write_bytes(b"keep")
+    archive_path = tmp_path / "input.tar"
+    directory = tarfile.TarInfo("./")
+    directory.type, directory.mode = tarfile.DIRTYPE, mode
+    directory.uid, directory.gid = os.getuid(), os.getgid()
+    directory.mtime = 1234567890
+    directory.pax_headers = {"SCHILY.xattr.user.root": "saved"}
+    payload = tarfile.TarInfo("child")
+    payload.uid, payload.gid = os.getuid(), os.getgid()
+    payload.size = 2
+    existing = tarfile.TarInfo("existing")
+    existing.uid, existing.gid = os.getuid(), os.getgid()
+    existing.size = 2
+    with tarfile.open(archive_path, "w", format=tarfile.PAX_FORMAT) as archive:
+        if not root_last:
+            archive.addfile(directory)
+        archive.addfile(payload, io.BytesIO(b"ok"))
+        archive.addfile(existing, io.BytesIO(b"no"))
+        if root_last:
+            archive.addfile(directory)
+    try:
+        with archive_path.open("rb") as source:
+            result = subprocess.run(
+                [str(helper), "archive", "unpack", "--fd", str(source.fileno())],
+                cwd=root, pass_fds=(source.fileno(),), capture_output=True, text=True, umask=mask,
+            )
+        assert result.returncode == 0, result.stderr
+        assert root.stat().st_mode & 0o777 == mode
+        assert int(root.stat().st_mtime) == directory.mtime
+        assert os.getxattr(root, "user.root") == b"saved"
+        assert (root / "child").read_bytes() == b"ok"
+        assert (root / "existing").read_bytes() == b"keep"
+    finally:
+        root.chmod(0o700)
+
+
+@pytest.mark.parametrize("operation", ["unpack", "apply-layer"])
 @pytest.mark.parametrize("root_name", [".", "./", "././", "././/"])
-def test_oci_layer_preserves_root_directory_metadata(tmp_path: Path, root_name: str) -> None:
+def test_archive_preserves_root_directory_metadata(tmp_path: Path, root_name: str, operation: str) -> None:
     helper = Path(__file__).parents[1] / "bin" / "unroot-util"
     root = tmp_path / "root"
     root.mkdir(mode=0o755)
@@ -44,7 +88,7 @@ def test_oci_layer_preserves_root_directory_metadata(tmp_path: Path, root_name: 
             payload.uid, payload.gid = os.getuid(), os.getgid()
             archive.addfile(payload, io.BytesIO(b"ok"))
         with archive_path.open("rb") as source:
-            result = _run_helper(helper, ["apply-layer"], source.fileno(), root)
+            result = _run_helper(helper, [operation], source.fileno(), root)
         assert result.returncode == 0, result.stderr
         info = root.stat()
         assert info.st_mode & 0o777 == mode

@@ -141,6 +141,24 @@ int Backend::extract(const fs::path& root, const util::IdMapPlan& idmap,
   return run(root, idmap, std::move(arguments));
 }
 
+int Backend::merge(const fs::path& root, const util::IdMapPlan& idmap,
+                    const archiveio::Input& input, bool force,
+                    const std::string& rootPrefix,
+                    const std::vector<std::string>& protectedPaths) const {
+  UniqueFd archive = input.duplicateForChild();
+  if (!archive) return -1;
+  std::vector<std::string> arguments{
+      helper_, "archive", "merge", "--fd", std::to_string(archive.get())};
+  if (force) arguments.push_back("--force");
+  if (!rootPrefix.empty())
+    arguments.insert(arguments.end(), {"--root-prefix", rootPrefix});
+  for (const auto& path : protectedPaths)
+    arguments.insert(arguments.end(), {"--protect", path});
+  util::ProgressOutput progress;
+  progress.appendTo(arguments);
+  return run(root, idmap, std::move(arguments));
+}
+
 int Backend::applyLayer(const fs::path& root, const util::IdMapPlan& idmap,
                         const archiveio::Input& input, bool force) const {
   UniqueFd archive = input.duplicateForChild();
