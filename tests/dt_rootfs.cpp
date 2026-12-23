@@ -6,6 +6,8 @@
 #include <fstream>
 #include <string>
 
+#include <sys/stat.h>
+
 #include "util/rootfs.hpp"
 
 namespace fs = std::filesystem;
@@ -148,4 +150,50 @@ TEST_CASE("Rootfs identifies the host root by inode") {
 
   REQUIRE(root);
   CHECK(root.isHostRoot());
+}
+
+namespace {
+
+struct timespec directoryMtime(const fs::path& path) {
+  struct stat info {};
+  REQUIRE(::stat(path.c_str(), &info) == 0);
+  return info.st_mtim;
+}
+
+}  // namespace
+
+TEST_CASE("PreservedMtime puts a directory's modification time back") {
+  TemporaryTree tree;
+  fs::create_directories(tree.root / "etc");
+  const struct timespec old[2] = {{1000000000, 0}, {1000000000, 123456789}};
+  REQUIRE(::utimensat(AT_FDCWD, (tree.root / "etc").c_str(), old, 0) == 0);
+  util::Rootfs root(tree.root.string());
+  {
+    const auto saved = root.preserveParentMtime("/etc/hosts");
+    CHECK(root.touch("/etc/hosts"));
+    CHECK(root.move("/etc/hosts", "/etc/hosts.orig"));
+    CHECK(root.remove("/etc/hosts.orig"));
+    CHECK(directoryMtime(tree.root / "etc").tv_sec != 1000000000);
+  }
+  const auto restored = directoryMtime(tree.root / "etc");
+  CHECK(restored.tv_sec == 1000000000);
+  CHECK(restored.tv_nsec == 123456789);
+}
+
+TEST_CASE("PreservedMtime leaves later changes alone once it has restored the time") {
+  TemporaryTree tree;
+  fs::create_directories(tree.root / "etc");
+  util::Rootfs root(tree.root.string());
+  { const auto saved = root.preserveParentMtime("/etc/hosts"); }
+  const struct timespec later[2] = {{1100000000, 0}, {1100000000, 0}};
+  REQUIRE(::utimensat(AT_FDCWD, (tree.root / "etc").c_str(), later, 0) == 0);
+  CHECK(root.touch("/etc/new"));
+  CHECK(directoryMtime(tree.root / "etc").tv_sec != 1100000000);
+}
+
+TEST_CASE("PreservedMtime does nothing when the parent directory is missing") {
+  TemporaryTree tree;
+  util::Rootfs root(tree.root.string());
+  { const auto saved = root.preserveParentMtime("/missing/dir/file"); }
+  CHECK_FALSE(fs::exists(tree.root / "missing"));
 }
