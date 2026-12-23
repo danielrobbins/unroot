@@ -56,7 +56,7 @@ def test_public_help_surface(unroot: UnrootRunner) -> None:
     pack_help = unroot.run("pack", "--help").assert_ok()
     assert "pack ROOT ARCHIVE" in pack_help.stdout
     unpack_help = unroot.run("unpack", "--help").assert_ok()
-    assert "unpack ARCHIVE ROOT" in unpack_help.stdout
+    assert "unpack ARCHIVE [ARCHIVE ...] ROOT" in unpack_help.stdout
     assert "--native" in unpack_help.stdout
     assert "--inject" in unpack_help.stdout
     inject_help = unroot.run("inject", "--help").assert_ok()
