@@ -304,7 +304,7 @@ Rich ownership requires suitable subordinate-ID allocations and the `unroot-util
 
 ### Filesystem setup
 
-Rooted entry prepares a private mount tree, enters *ROOT* with `chroot(2)`, mounts a private `/proc`, and performs the enabled minimal filesystem setup described under `FILESYSTEM SETUP`. Both rich and native entry retain private mount and PID namespaces. *ROOT* must be a distinct root filesystem; `enter` rejects any path that resolves to the host `/`.
+Rooted entry prepares a private mount tree, mounts a private `/proc`, makes *ROOT* the root of that tree with `pivot_root(2)` and detaches the previous root, so that nothing above *ROOT* remains reachable from inside, and performs the enabled minimal filesystem setup described under `FILESYSTEM SETUP`. Both rich and native entry retain private mount and PID namespaces. *ROOT* must be a distinct root filesystem; `enter` rejects any path that resolves to the host `/`.
 
 `--map` bind-mounts an absolute host path at the same absolute path inside the root filesystem. `--map-ro` accepts either *SOURCE* for the same-path shorthand or *SOURCE:DESTINATION* for an explicit destination, and requires the resulting bind mount to be read-only. Directory mappings also protect nested mounts recursively. Both options may be repeated and apply only to `enter`.
 
@@ -526,4 +526,4 @@ Dynamically linked host-integration helper used for rich subordinate-ID discover
 
 ## SEE ALSO
 
-`chroot(1)`, `unshare(1)`, `user_namespaces(7)`, `namespaces(7)`, `binfmt_misc(5)`
+`chroot(1)`, `pivot_root(2)`, `unshare(1)`, `user_namespaces(7)`, `namespaces(7)`, `binfmt_misc(5)`
