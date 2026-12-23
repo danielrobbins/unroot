@@ -755,7 +755,7 @@ int extractArchive(int descriptor, bool force, bool layer,
       continue;
     }
     bool marker = false;
-    bool rootDirectory = false;
+    bool rootDirectory = path.empty();
     if (layer && !prepareLayerPath(entry, path, marker, rootDirectory, message)) {
       archive_read_close(reader.get());
       return 1;
@@ -765,7 +765,7 @@ int extractArchive(int descriptor, bool force, bool layer,
       // root attributes until its children are written, including restrictive modes.
       rootEntry.reset(archive_entry_clone(entry));
       if (!rootEntry) {
-        message = "unable to preserve OCI root directory metadata";
+        message = "unable to preserve archive root directory metadata";
         return 1;
       }
       archive_entry_set_pathname(rootEntry.get(), ".");
@@ -789,7 +789,8 @@ int extractArchive(int descriptor, bool force, bool layer,
   }
   if (!dev.finish(message)) return 1;
   if (rootEntry && !acceptWarning(
-          reader.get(), archive_read_extract(reader.get(), rootEntry.get(), options),
+          reader.get(), archive_read_extract(reader.get(), rootEntry.get(),
+                                             options & ~ARCHIVE_EXTRACT_NO_OVERWRITE),
           force, message)) return 1;
   progress.update(reader.get());
   progress.complete();

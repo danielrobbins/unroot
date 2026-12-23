@@ -31,8 +31,9 @@ class UnpackConfig : public ActionConfig {
  public:
   using ActionClass = ArchiveAction;
 
-  std::string archive;
+  std::vector<std::string> archives;
   std::string root;
+  bool merge = false;
   bool native = false;
   bool force = false;
   unsigned int idCount = util::DefaultRichIdCount;
@@ -49,6 +50,7 @@ class UnpackConfig : public ActionConfig {
 
  protected:
   void configure_parser() override;
+  void postParse(const OptionParser::ParseResult& result) override;
 
 };
 

@@ -212,27 +212,57 @@ int ArchiveAction::perform(const PackConfig& config) {
 }
 
 int ArchiveAction::perform(const UnpackConfig& config) {
-  const fs::path archivePath = absolutePath(config.archive);
   const fs::path root = absolutePath(config.root);
   archive::Backend backend;
   if (!backend) fail(backend.error());
-  archiveio::Input input(archivePath);
-  if (!input) fail(input.error());
-  if (isWithin(root, archivePath)) fail("archive source must be outside ROOT");
+  std::vector<archiveio::Input> inputs;
+  for (const auto& name : config.archives) {
+    const auto path = absolutePath(name);
+    if (isWithin(root, path)) fail("archive source must be outside ROOT");
+    inputs.emplace_back(path);
+    if (!inputs.back()) fail(inputs.back().error());
+  }
+  const auto& input = inputs.front();
   auto archiveLock = util::acquireArchiveLock(root, true);
   if (!archiveLock) fail(archiveLock.error);
   const fs::path pinnedRoot = archiveLock.pinnedRoot();
   if (!archiveLock.matchesRoot()) fail("ROOT changed during archive operation");
-  if (rootfsHasPayload(pinnedRoot)) fail("ROOT must be empty before unpacking");
-  auto inspection =
-      archiveio::Inspector().inspect(input, config.rootPrefix);
-  if (!inspection) fail("unable to inspect archive: " + inspection.error);
-  if (inspection.report.reservedMetadata)
-    fail("archive contains the reserved .unroot metadata tree");
-  if (inspection.report.rootPrefixReservedMetadata)
-    fail("archive root prefix contains the reserved .unroot metadata tree");
+  const bool populated = rootfsHasPayload(pinnedRoot);
+  if (populated && !config.merge)
+    fail("ROOT must be empty before unpacking; use --merge for a managed root");
+  const auto stored = meta::readIdMap(pinnedRoot);
+  if (!stored.error.empty()) fail("idmap: " + stored.error);
+  if (populated && !stored.found)
+    fail("--merge requires a managed root with recorded ownership mappings");
+  const bool merging = config.merge && stored.found;
+  std::string rootPrefix = config.rootPrefix;
+  std::vector<std::string> protectedPaths;
+  if (merging) {
+    auto layout = meta::resolveRootLayout(pinnedRoot);
+    if (!layout) fail("layout: " + layout.error);
+    if (!rootPrefix.empty() && rootPrefix != layout.layout.rootPrefix)
+      fail("--merge cannot change the recorded root prefix");
+    rootPrefix = layout.layout.rootPrefix;
+    if (config.discardDev && layout.layout.devPolicy != meta::DevPolicy::Discard)
+      fail("--merge cannot change the recorded /dev policy");
+    auto injectionPlan = injections::archivePlan(layout.layout);
+    if (!injectionPlan) fail(injectionPlan.error);
+    protectedPaths = std::move(injectionPlan.excludes);
+  }
+  std::vector<archiveinfo::ArchiveReport> reports;
+  for (const auto& source : inputs) {
+    auto inspected = archiveio::Inspector().inspect(source, rootPrefix);
+    if (!inspected) fail("unable to inspect archive: " + inspected.error);
+    if (inspected.report.reservedMetadata || inspected.report.rootPrefixReservedMetadata)
+      fail("archive contains the reserved .unroot metadata tree");
+    if (inspected.report.unsafePaths.count != 0)
+      fail("archive contains paths outside the rootfs");
+    if (inspected.report.ociLayout && (merging || inputs.size() != 1))
+      fail("OCI imports must be unpacked separately before merging ordinary archives");
+    reports.push_back(std::move(inspected.report));
+  }
   std::unique_ptr<oci::ImportPlan> ociPlan;
-  if (inspection.report.ociLayout) {
+  if (reports.front().ociLayout) {
     if (!config.flatten)
       fail("archive is an OCI image layout; use unpack --flatten to import "
            "its layers as a normal root filesystem");
@@ -242,17 +272,32 @@ int ArchiveAction::perform(const UnpackConfig& config) {
   } else if (config.flatten) {
     fail("--flatten requires an OCI image-layout archive");
   }
-  if (inspection.report.unsafePaths.count != 0)
-    fail("archive contains paths outside the rootfs");
-  if (!config.rootPrefix.empty() && !inspection.report.rootPrefixPresent)
-    fail("archive does not contain root prefix: " + config.rootPrefix);
-  const auto mode = config.native ? util::IdMapMode::Native
-                                  : util::IdMapMode::Rich;
+  if (!merging && !rootPrefix.empty() && !reports.front().rootPrefixPresent)
+    fail("archive does not contain root prefix: " + rootPrefix);
+  const auto mode = merging ? stored.plan.mode
+                            : (config.native ? util::IdMapMode::Native : util::IdMapMode::Rich);
+  if (merging && config.native && mode != util::IdMapMode::Native)
+    fail("--merge cannot change the recorded ownership mode");
+  if (mode == util::IdMapMode::Native && config.idCountSpecified)
+    fail("--id-count cannot be used with recorded native ownership");
   auto idmap = unpackMap(pinnedRoot, mode, config.idCount,
                          config.idCountSpecified);
-  const auto& rootfsReport = ociPlan ? ociPlan->report() : inspection.report;
-  requireMappedOwnership(rootfsReport, idmap);
-  requireFilesystemCapabilities(rootfsReport, pinnedRoot, config.force);
+  for (const auto& report : reports) {
+    const auto& rootfsReport = ociPlan ? ociPlan->report() : report;
+    requireMappedOwnership(rootfsReport, idmap);
+    requireFilesystemCapabilities(rootfsReport, pinnedRoot, config.force);
+  }
+  if (merging) {
+    for (const auto& source : inputs) {
+      if (!archiveLock.matchesRoot()) fail("ROOT changed during archive operation");
+      const int result = backend.merge(pinnedRoot, idmap, source, config.force,
+                                        rootPrefix, protectedPaths);
+      if (result == -1) fail("unable to prepare archive for merging");
+      if (!archiveLock.matchesRoot()) fail("ROOT changed during archive operation");
+      if (result != 0) return result;
+    }
+    return 0;
+  }
   archiveLock.preserveRoot();
   auto initialized = meta::initializeIdMap(pinnedRoot, idmap, root);
   if (!initialized) fail("idmap: " + initialized.error);
@@ -308,6 +353,14 @@ int ArchiveAction::perform(const UnpackConfig& config) {
     if (ociPlan &&
         !meta::setOciProvenance(pinnedRoot, ociPlan->provenance(), error))
       fail("OCI metadata: " + error);
+    for (size_t index = 1; index < inputs.size(); ++index) {
+      if (!archiveLock.matchesRoot()) fail("ROOT changed during archive operation");
+      result = backend.merge(pinnedRoot, initialized.plan, inputs[index], config.force,
+                              rootPrefix, {});
+      if (result == -1) fail("unable to prepare archive for merging");
+      if (!archiveLock.matchesRoot()) fail("ROOT changed during archive operation");
+      if (result != 0) return result;
+    }
     auto resolvedLayout = meta::resolveRootLayout(pinnedRoot);
     if (!resolvedLayout) fail("layout: " + resolvedLayout.error);
     if (!injections::add(

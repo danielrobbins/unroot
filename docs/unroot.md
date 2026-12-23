@@ -28,6 +28,8 @@ In practical terms, `unroot` supports several useful workflows:
 
 ```text
 unroot unpack [--id-count COUNT] ARCHIVE ROOT
+unroot unpack ARCHIVE [ARCHIVE ...] ROOT
+unroot unpack --merge ARCHIVE [ARCHIVE ...] ROOT
 unroot unpack --root-prefix PATH ARCHIVE ROOT
 unroot unpack --flatten [--platform linux/ARCH[/VARIANT]] IMAGE ROOT
 sudo unroot unpack --native ARCHIVE ROOT
@@ -107,6 +109,16 @@ For example, an archive containing `raspi-image/rootfs/bin/`, `raspi-image/rootf
 Both forms write the selected mode and, for rich roots, the exact kernel UID and GID extents to `ROOT/.unroot/meta.json`. A prefixed root also records its effective-root path there. Existing metadata is authoritative when unpacking into an otherwise empty initialized rootfs. With no `--id-count`, its recorded count is reused; an explicitly conflicting mode or count is rejected.
 
 After extraction, `unpack` installs writable copies of the host's `/etc/hosts` and `/etc/resolv.conf`, plus an `/etc/mtab` link to `/proc/self/mounts`, by default. Their portable rootfs originals are preserved for later restoration and packing. See *ROOTFS INJECTIONS* for the complete lifecycle and for `--inject` controls that disable any default.
+
+*Combining archives:* Supply several ordinary rootfs archives before the destination to apply them in order: `unroot unpack base.tar.gz kernel.tar.gz runtime.tar.gz ROOT`. The first archive initializes the root; subsequent archives use the merge policy below. Default injections are installed only after every archive succeeds. OCI flattening remains a separate, single-image operation; OCI whiteout names have no deletion meaning in ordinary archives.
+
+Use `unroot unpack --merge extra.tar.gz ROOT` to add to an existing managed root. `--merge` both permits a populated destination and authorizes file replacements under the same policy. An unmanaged populated directory is rejected. The recorded ownership mapping, root prefix, exclusions, injections, and saved `/dev` remain unchanged; `--inject` controls initialization only. Incoming paths address the complete managed tree, including any recorded root prefix. Stop other programs that write to this tree before merging.
+
+The initial merge policy combines real directories and lets later non-directory entries replace earlier non-directory entries. Each replacement is reported on standard error, including replacements with identical contents. A symlink at the replaced path is replaced itself, never followed; other hard links to the old file retain their old contents. Directory/non-directory conflicts are errors. Explicit incoming directory entries supply the new ownership, permissions, ACLs, and extended attributes, including for the root directory itself. Changes produce warnings on standard error and are applied after file placement; differences alone do not stop the merge. Existing directory timestamps are retained. A directory without an explicit incoming entry retains its metadata. Missing directories are added, and writes through symlinked parent directories are rejected. Hard-link targets must be regular files in the same incoming archive.
+
+Each additional archive is extracted into a temporary directory beneath `.unroot` using the root's ownership namespace. Structural conflicts are checked before its staged entries are moved into place on the same filesystem, preserving their ownership and metadata. This requires temporary space for one extracted incoming archive. Predictable conflicts leave that archive unapplied, but a filesystem error or interruption during the moves can leave a partial merge; there is no whole-root rollback. Earlier successful archives remain applied if a later archive fails. A forced process termination can leave staging files beneath `.unroot`.
+
+This first implementation does not combine additional `/dev` contents: later archives may include the `/dev` directory entry, but entries beneath it are rejected before changing the root. The first archive's saved `/dev` and the working runtime directory remain untouched. A collision with an active injection is also rejected; remove that injection before replacing its underlying file, then add it again afterward if needed. `--force` does not bypass merge conflicts.
 
 *Unpacking /dev:* For both rich and native roots, the archive's original `/dev` subtree is saved in `ROOT/.unroot/dev.tar` rather than extracted into the working filesystem. This preserves device nodes, ordinary files, links, and their metadata without requiring permission to create devices. The saved subtree is an archive snapshot, not an editable or active device tree. `enter` supplies a separate, temporary `/dev` with Unroot's minimal devices, terminals, and standard links; changes there disappear when the session ends. Outside an entered session, the working `/dev` directory is empty unless another program changes it. Other chroot tools must provide their own runtime devices.
 
@@ -347,6 +359,10 @@ For `pack`, interpret an unmanaged single-owner tree using the invoking UID and 
 ### --id-count COUNT
 
 Set the number of subordinate UIDs and GIDs represented by a new rich root. The default is 65535. *COUNT* excludes rootfs ID 0, so a count of 100000 represents rootfs IDs 0 through 100000. The invoking account must have contiguous subordinate UID and GID allocations of at least this size. This option cannot be combined with `--native`.
+
+### --merge
+
+Permit a populated managed root and replace overlapping files under the ordinary-archive merge policy. The root's recorded ownership mapping and layout remain authoritative. See *ROOTFS ARCHIVES* for conflict rules, injection and `/dev` restrictions, and partial-failure behavior. Cannot be combined with `--flatten`.
 
 ### --root-prefix PATH
 

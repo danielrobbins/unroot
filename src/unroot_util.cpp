@@ -3,6 +3,7 @@
 #include "util/idmap.hpp"
 #include "util/archive_inspector.hpp"
 #include "util/archive_engine.hpp"
+#include "util/archive_merge.hpp"
 #include "util/oci_engine.hpp"
 #include "util/filesystem_probe.hpp"
 #include "util/rootfs.hpp"
@@ -29,6 +30,7 @@ void usage() {
                  "       unroot-util idmap --validate UID_START GID_START COUNT\n"
                  "       unroot-util archive inspect --fd FD [--progress-fd FD --progress-style STYLE]\n"
                  "       unroot-util archive unpack --fd FD [--force] [--progress-fd FD --progress-style STYLE]\n"
+                 "       unroot-util archive merge --fd FD [--force] [--root-prefix PATH] [--protect PATH]\n"
                  "       unroot-util archive apply-layer --fd FD [--force] [--progress-fd FD --progress-style STYLE]\n"
                  "       unroot-util archive stage-oci --fd FD\n"
                  "       unroot-util archive decompress --fd FD --output-fd FD --filter FILTER\n"
@@ -146,26 +148,31 @@ int archiveCommand(int argc, char** argv) {
         return result;
     }
     if ((operation == "inspect" || operation == "unpack" ||
-         operation == "apply-layer") &&
+         operation == "apply-layer" || operation == "merge") &&
         argc >= 5 &&
         std::string(argv[3]) == "--fd" && parseId(argv[4], descriptor) &&
         descriptor <= INT_MAX) {
         bool force = false;
         archiveio::DeviceTree devices;
         std::string rootPrefix;
+        std::vector<std::string> protectedPaths;
         bool ociLayer = false;
         ProgressArguments progress;
         for (int index = 5; index < argc;) {
             const std::string option = argv[index++];
-            if ((operation == "unpack" || operation == "apply-layer") &&
+            if ((operation == "unpack" || operation == "apply-layer" || operation == "merge") &&
                 option == "--force" && !force) {
                 force = true;
                 continue;
             }
-            if ((operation == "inspect" || operation == "unpack") &&
+            if ((operation == "inspect" || operation == "unpack" || operation == "merge") &&
                 option == "--root-prefix" &&
                 rootPrefix.empty() && index < argc) {
                 rootPrefix = argv[index++];
+                continue;
+            }
+            if (operation == "merge" && option == "--protect" && index < argc) {
+                protectedPaths.push_back(argv[index++]);
                 continue;
             }
             if (operation == "inspect" && option == "--oci-layer" &&
@@ -173,7 +180,7 @@ int archiveCommand(int argc, char** argv) {
                 ociLayer = true;
                 continue;
             }
-            if (operation != "inspect" && index < argc &&
+            if (operation != "inspect" && operation != "merge" && index < argc &&
                 deviceArgument(option, argv[index], devices)) {
                 ++index;
                 continue;
@@ -200,7 +207,11 @@ int archiveCommand(int argc, char** argv) {
             return 0;
         }
         std::string error;
-        const int result = operation == "apply-layer"
+        const int result = operation == "merge"
+            ? util::mergeArchive(static_cast<int>(descriptor), force, rootPrefix,
+                                  protectedPaths, error, progress.descriptor,
+                                  progress.selectedStyle())
+            : operation == "apply-layer"
             ? util::applyOciLayer(static_cast<int>(descriptor), force, error,
                                   progress.descriptor,
                                   progress.selectedStyle(), devices)
