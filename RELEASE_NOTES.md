@@ -1,3 +1,15 @@
+# Unroot 1.0.8
+
+**Combining Root Filesystems** -- December 23, 2026.
+
+You can now build a rootfs from several archives. For example, you might maintain a common base system, a kernel and its modules, and an application in separate tarballs. To put them all together, run `unroot unpack base.tar.gz kernel.tar.gz app.tar.gz ROOT`.
+
+- Unroot applies the archives in the order you specify. To add another archive later, stop programs writing to the rootfs and run `unroot unpack --merge extra.tar.gz ROOT`. This works with an existing Unroot-managed rootfs. A later file replaces an earlier file of the same name, and Unroot reports each replacement. A file cannot replace a directory or vice versa.
+- Unroot now honors the permissions and ownership recorded for the root directory itself. When merging directories, Unroot warns about changes to permissions or ownership and applies the incoming settings. Installing or removing injections no longer changes the modification time of the containing directory, typically `/etc`.
+- With `chroot`, a process inside an entered rootfs could regain access to files outside it with the privileges of the user who ran Unroot. `unroot enter` now uses `pivot_root` to detach the host's root filesystem from the session.
+
+**Upgrading:** You do not need to unpack existing roots again. Exit and re-enter with the new version to get the improved isolation. If you run Unroot inside another container, its policy must allow `pivot_root`.
+
 # Unroot 1.0.7
 
 **Archive Preservation and Reliability** -- October 23, 2026.
