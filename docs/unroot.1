@@ -314,7 +314,7 @@ An existing rootfs with no metadata is not guessed. Use \fBunroot enter \-\-sing
 Rich ownership requires suitable subordinate\-ID allocations and the \fBunroot\-util\fR, \fBnewuidmap\fR, and \fBnewgidmap\fR helpers. \fBunroot\-util\fR must be installed beside \fBunroot\fR\&. When built with libsubid, it uses the host's configured subordinate\-ID provider; otherwise it reads \fB/etc/subuid\fR and \fB/etc/subgid\fR directly. Each rich root requires one contiguous subordinate UID range and one contiguous subordinate GID range at least as large as its selected ID count.
 .SS Filesystem setup
 .PP
-Rooted entry prepares a private mount tree, enters \fIROOT\fR with \fBchroot(2)\fR, mounts a private \fB/proc\fR, and performs the enabled minimal filesystem setup described under \fBFILESYSTEM SETUP\fR\&. Both rich and native entry retain private mount and PID namespaces. \fIROOT\fR must be a distinct root filesystem; \fBenter\fR rejects any path that resolves to the host \fB/\fR\&.
+Rooted entry prepares a private mount tree, mounts a private \fB/proc\fR, makes \fIROOT\fR the root of that tree with \fBpivot_root(2)\fR and detaches the previous root, so that nothing above \fIROOT\fR remains reachable from inside, and performs the enabled minimal filesystem setup described under \fBFILESYSTEM SETUP\fR\&. Both rich and native entry retain private mount and PID namespaces. \fIROOT\fR must be a distinct root filesystem; \fBenter\fR rejects any path that resolves to the host \fB/\fR\&.
 .PP
 \fB\-\-map\fR bind\-mounts an absolute host path at the same absolute path inside the root filesystem. \fB\-\-map\-ro\fR accepts either \fISOURCE\fR for the same\-path shorthand or \fISOURCE:DESTINATION\fR for an explicit destination, and requires the resulting bind mount to be read\-only. Directory mappings also protect nested mounts recursively. Both options may be repeated and apply only to \fBenter\fR\&.
 .SS Foreign\-architecture execution
@@ -494,4 +494,4 @@ Host allocations used for rich ownership when \fBunroot\-util\fR is built withou
 Dynamically linked host\-integration helper used for rich subordinate\-ID discovery. It must be installed in the same directory as \fBunroot\fR\&.
 .SH SEE ALSO
 .PP
-\fBchroot(1)\fR, \fBunshare(1)\fR, \fBuser_namespaces(7)\fR, \fBnamespaces(7)\fR, \fBbinfmt_misc(5)\fR
+\fBchroot(1)\fR, \fBpivot_root(2)\fR, \fBunshare(1)\fR, \fBuser_namespaces(7)\fR, \fBnamespaces(7)\fR, \fBbinfmt_misc(5)\fR

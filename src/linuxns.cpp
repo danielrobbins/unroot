@@ -263,6 +263,21 @@ static bool bindRootfsTarget(const util::Rootfs& root, const char* src,
   return protectedMount;
 }
 
+// Makes the current directory (a mount point) the root of this mount
+// namespace and detaches the old root entirely, as runc and LXC do. A plain
+// chroot leaves every host mount in the namespace, above the root, where a
+// process with CAP_SYS_CHROOT (chroot into a subdirectory, then `cd ..`) or
+// one that can setns(2) into its own mount namespace climbs back out.
+static bool switchRoot() {
+  bool ok = ::syscall(SYS_pivot_root, ".", ".") == 0;
+  // The old root now sits on top of the new one; take it away.
+  ok = ok && ::umount2(".", MNT_DETACH) == 0 && ::chdir("/") == 0;
+  const int saved = errno;
+  recordStep("pivot_root", ok, true, ok ? "old root detached" : std::strerror(saved));
+  errno = saved;
+  return ok;
+}
+
 static bool bindRootfsSelf(const util::Rootfs& root) {
   // Equivalent to mount --bind ROOT ROOT: make the entered root a mountpoint.
   std::string pinnedRoot = util::Rootfs::fdPath(root.fd());
@@ -345,12 +360,17 @@ static bool prepareMountDirectory(const char* path, bool hostVisible) {
   return ::stat(path, &info) == 0 && S_ISDIR(info.st_mode);
 }
 
-static void setupPostChrootMounts(const NsOptions& opt, bool hostVisible) {
+// PROC_MOUNTED_EARLY is set when a root was entered: procfs was then mounted
+// before the root switch (see setupNamespaceEnvironment) and only its outcome
+// is handled here, by the same policy as a mount made here.
+static void setupPostChrootMounts(const NsOptions& opt, bool hostVisible,
+                                  const bool* procMountedEarly = nullptr) {
   // proc
   if (opt.mountProc) {
-    bool ok = prepareMountDirectory("/proc", hostVisible) &&
-              mount_ok("proc", "/proc", "proc", 0, nullptr);
-    recordStep("mount:proc", ok, true, "mounted procfs");
+    bool ok = procMountedEarly ? *procMountedEarly
+                               : prepareMountDirectory("/proc", hostVisible) &&
+                                     mount_ok("proc", "/proc", "proc", 0, nullptr);
+    if (!procMountedEarly) recordStep("mount:proc", ok, true, "mounted procfs");
     if (!ok) {
       bool usable = isProcUsable();
       recordStep("proc:usable", usable, true, "strict requires /proc to be usable");
@@ -477,19 +497,32 @@ SetupResult setupNamespaceEnvironment(const std::string& rootfs, const EmuPlan* 
         return {104, errno};
     
     NsOptions opts = resolveOptionsFromEnv(rootfs.empty());
+    bool procTried = false;
+    bool procMounted = false;
     
     if (!rootfs.empty()) {
         util::Rootfs root(rootfs);
       if (!root || root.isHostRoot() || !bindRootfsSelf(root))
         return {105, errno};
       util::Rootfs mountedRoot(rootfs);
-      if (!mountedRoot || !setupRootfs(mountedRoot, opts, emu, maps) ||
-        ::fchdir(mountedRoot.fd()) != 0 || ::chroot(".") != 0 ||
-        ::chdir("/") != 0)
+      if (!mountedRoot || !setupRootfs(mountedRoot, opts, emu, maps))
+            return {105, errno};
+      // procfs before the root switch: in a user namespace the kernel only
+      // allows a new procfs while one is fully visible, and after
+      // pivot_root the host's is gone. A refused mount is not fatal here:
+      // setupPostChrootMounts applies the usual policy to the outcome.
+      if (opts.mountProc) {
+        UniqueFd proc = mountedRoot.mountTarget("/proc", true);
+        procMounted = proc && mount_ok("proc", util::Rootfs::fdPath(proc.get()).c_str(),
+                                       "proc", 0, nullptr);
+        procTried = true;
+        recordStep("mount:proc", procMounted, true, "mounted procfs");
+      }
+      if (::fchdir(mountedRoot.fd()) != 0 || !switchRoot())
             return {105, errno};
     }
     
-    setupPostChrootMounts(opts, rootfs.empty());
+    setupPostChrootMounts(opts, rootfs.empty(), procTried ? &procMounted : nullptr);
     if (!setupPrivateBinfmt(emu)) return {105, errno};
     
     if (cwdInRoot && !cwdInRoot->empty()) {
