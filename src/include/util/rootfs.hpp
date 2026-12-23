@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "util/fd.hpp"
 
@@ -10,6 +11,24 @@ namespace util {
 
 class Rootfs {
  public:
+  // Puts a directory's modification time back when it goes out of scope, so
+  // moving files in and out of it leaves no trace in its metadata. Only the
+  // mtime is restored; the change time cannot be set.
+  class PreservedMtime {
+   public:
+    PreservedMtime() = default;
+    PreservedMtime(PreservedMtime&&) = default;
+    PreservedMtime& operator=(PreservedMtime&&) = default;
+    PreservedMtime(const PreservedMtime&) = delete;
+    PreservedMtime& operator=(const PreservedMtime&) = delete;
+    ~PreservedMtime();
+
+   private:
+    friend class Rootfs;
+    UniqueFd directory_;
+    struct timespec mtime_ {};
+  };
+
   explicit Rootfs(const std::string& path);
 
   explicit operator bool() const { return static_cast<bool>(root_); }
@@ -34,6 +53,9 @@ class Rootfs {
                      const std::string& destination,
                      uid_t uid, gid_t gid) const;
   bool parentDirectoryExists(const std::string& path) const;
+  // Remembers the modification time of the directory that holds PATH. The
+  // result does nothing when that directory cannot be opened.
+  PreservedMtime preserveParentMtime(const std::string& path) const;
   bool linkHostFile(const std::string& source,
                     const std::string& destination) const;
   bool move(const std::string& source, const std::string& destination) const;

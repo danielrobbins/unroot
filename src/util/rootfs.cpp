@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <deque>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -288,6 +289,26 @@ bool Rootfs::symlinkAtomic(const std::string& target,
       ::renameat(dir.get(), temporaryName.c_str(), dir.get(), leaf.c_str()) == 0;
   if (!ready) (void)::unlinkat(dir.get(), temporaryName.c_str(), 0);
   return ready;
+}
+
+Rootfs::PreservedMtime::~PreservedMtime() {
+  if (!directory_) return;
+  const struct timespec times[2] = {{0, UTIME_OMIT}, mtime_};
+  if (::utimensat(directory_.get(), "", times, AT_EMPTY_PATH) == 0) return;
+  // O_PATH descriptors need the /proc route on kernels without AT_EMPTY_PATH here.
+  (void)::utimensat(AT_FDCWD, fdPath(directory_.get()).c_str(), times, 0);
+}
+
+Rootfs::PreservedMtime Rootfs::preserveParentMtime(
+    const std::string& path) const {
+  PreservedMtime saved;
+  std::string leaf;
+  UniqueFd dir = parent(path, false, leaf);
+  struct stat info {};
+  if (!dir || ::fstatat(dir.get(), "", &info, AT_EMPTY_PATH) != 0) return saved;
+  saved.mtime_ = info.st_mtim;
+  saved.directory_ = std::move(dir);
+  return saved;
 }
 
 bool Rootfs::parentDirectoryExists(const std::string& path) const {

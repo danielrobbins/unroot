@@ -643,6 +643,79 @@ def test_native_managed_root_supports_durable_custom_injection(
     assert restored.readlink() == Path("../tmp/portable-config")
 
 
+@pytest.mark.parametrize("mode", ["native", "rich"])
+@pytest.mark.parametrize("original_symlink", [False, True])
+def test_injections_leave_the_parent_directory_timestamp_alone(
+    unroot: UnrootRunner,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    require_rich_idmap,
+    require_capability,
+    mode: str,
+    original_symlink: bool,
+) -> None:
+    _require_fixture_tar()
+    busybox = find_static_busybox()
+    require_capability(busybox is not None, "a static BusyBox is required for injection timestamp coverage")
+    if mode == "native":
+        prefix = request.getfixturevalue("privileged_prefix")
+    else:
+        require_rich_idmap()
+        prefix = ()
+    source = create_rootfs(tmp_path / "source", busybox=busybox)
+    if original_symlink:
+        (source / "etc" / "mtab").symlink_to("/proc/mounts")
+    else:
+        (source / "etc" / "mtab").write_text("portable\n", encoding="utf-8")
+    recorded = 1_000_000_000
+    os.utime(source / "etc", (recorded, recorded))
+    input_archive = tmp_path / "input.tar"
+    _create_archive(source, input_archive)
+    root = tmp_path / "root"
+
+    def etc_mtime() -> int:
+        return (root / "etc").stat().st_mtime_ns // 1_000_000_000
+
+    def run(*arguments: str) -> None:
+        _run_unroot(
+            unroot, list(arguments), {}, prefix
+        ).assert_ok()
+
+    options = ("--native",) if mode == "native" else ()
+    run("unpack", *options, str(input_archive), str(root))
+    assert etc_mtime() == recorded, "default injections changed /etc"
+
+    host_source = tmp_path / "host-config"
+    host_source.write_text("injected\n", encoding="utf-8")
+    other = tmp_path / "other-config"
+    other.write_text("other\n", encoding="utf-8")
+    run("inject", "add", str(root), f"{host_source}:/etc/custom.conf")
+    run("inject", "add", str(root), f"{other}:/etc/second.conf")
+    assert etc_mtime() == recorded, "adding injections changed /etc"
+    run("inject", "add", str(root), f"{other}:/etc/custom.conf")
+    assert etc_mtime() == recorded, "refreshing an injection changed /etc"
+    run("inject", "remove", str(root), "/etc/custom.conf")
+    assert etc_mtime() == recorded, "removing an injection changed /etc"
+    run("inject", "clear", str(root))
+    assert etc_mtime() == recorded, "clearing injections changed /etc"
+    if original_symlink:
+        assert (root / "etc" / "mtab").readlink() == Path("/proc/mounts")
+    else:
+        assert (root / "etc" / "mtab").read_text() == "portable\n"
+
+    run("inject", "add", str(root), f"{host_source}:/etc/custom.conf")
+    archive = tmp_path / "repacked.tar"
+    run("pack", str(root), str(archive))
+    with tarfile.open(archive) as packed:
+        members = {member.name.removeprefix("./").rstrip("/"): member for member in packed}
+    assert int(members["etc"].mtime) == recorded
+
+    later = recorded + 5_000
+    run("enter", str(root), "--", "/bin/busybox", "touch", "-m", "-d", f"@{later}", "/etc")
+    run("inject", "remove", str(root), "/etc/custom.conf")
+    assert etc_mtime() == later, "an intentional change to /etc was reverted"
+
+
 def test_native_injection_rejects_fifo_source_without_blocking(
     unroot: UnrootRunner,
     tmp_path: Path,

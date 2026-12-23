@@ -341,8 +341,10 @@ int injectionCommand(int argc, char** argv) {
         const std::string original = argv[10];
         if (original != "regular" && original != "symlink" &&
             original != "absent") return 2;
-        return restoreInjection(util::Rootfs("."), argv[4], argv[6], argv[8],
-                                original);
+        const util::Rootfs root(".");
+        // Moving the original back must not look like a change to its directory.
+        const auto mtime = root.preserveParentMtime(argv[4]);
+        return restoreInjection(root, argv[4], argv[6], argv[8], original);
     }
 
     unsigned int descriptor = 0;
@@ -384,6 +386,9 @@ int injectionCommand(int argc, char** argv) {
         return 1;
     }
     const std::string destination = argv[6];
+    // Installing moves the original aside and creates the replacement, which
+    // would otherwise leave the destination directory with a new mtime.
+    const auto mtime = root.preserveParentMtime(destination);
     const std::string backup = argv[8];
     const std::string absent = argv[10];
     const std::string original = argv[12];
