@@ -117,10 +117,9 @@ jobs:
           test "$(printf '%s\n' "$output" | awk '{print $1, $4, $5}')" = "unroot-idmap-v1 16 libsubid"
           read -r _ uid_start gid_start count _ <<<"$output"
           bin/unroot-util idmap --validate "$uid_start" "$gid_start" "$count"
-      - name: Test release tooling
+      - name: Test Python tooling and archive helpers
         run: |
-          python3 -m pytest -q \
-            tests/test_archive_helper.py tests/test_docatoms.py tests/test_release.py
+          make test-python UNROOT_UTIL_LIBSUBID=1
           make docs-check
       - name: Verify restricted-policy diagnostic
         if: matrix.userns == 'restricted'

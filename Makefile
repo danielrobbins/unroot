@@ -670,10 +670,22 @@ $(BIN_DIR)/unroot-tests-emulation: $(BUILD_DIR)/doctest/tests/doctest_main.o $(B
 
 -include $(BUILD_DIR)/doctest/tests/emulation_manager.d $(BUILD_DIR)/doctest/src/emulation.d
 
+# Publication tooling has its own private workflow. Other top-level Python
+# tests run against the built helper without requiring a user namespace.
+.PHONY: test-python
+test-python: $(TARGET_BIN) $(UTIL_BIN)
+	@$(PYTEST) -q $(filter-out tests/test_export_public.py tests/test_replay_commits.py,$(wildcard tests/test_*.py))
+
+# Native tests are the default. Run capability gates first; other hosts,
+# namespace policies and private-only tests have separate requirements.
+E2E_SEPARATE := test_capability_gates.py test_cross_arch.py test_funtoo_rootfs.py \
+                test_namespace_policy.py test_security_regressions.py
+E2E_NATIVE := $(filter-out $(addprefix tests/e2e/,$(E2E_SEPARATE)),$(wildcard tests/e2e/test_*.py))
+
 .PHONY: e2e
 e2e: $(TARGET_BIN) $(UTIL_BIN)
 	@$(PYTEST) -q tests/e2e/test_capability_gates.py
-	@$(PYTEST) -q tests/e2e/test_native_enter.py tests/e2e/test_archive.py tests/e2e/test_single_pack.py tests/e2e/test_exclusions.py tests/e2e/test_oci_import.py tests/e2e/test_rich_idmap.py tests/e2e/test_rootfs_journey.py tests/e2e/test_device_archive.py tests/e2e/test_dev_sidecar.py tests/e2e/test_root_escape.py
+	@$(PYTEST) -q $(E2E_NATIVE)
 
 .PHONY: e2e-cross
 e2e-cross: $(TARGET_BIN) $(UTIL_BIN)
@@ -683,7 +695,7 @@ e2e-cross: $(TARGET_BIN) $(UTIL_BIN)
 e2e-all: e2e e2e-cross
 
 .PHONY: check
-check: test e2e
+check: test test-python e2e
 
 ## Nim build (optional/fun)
 .PHONY: nim nim-clean nim-test
